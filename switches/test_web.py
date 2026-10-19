@@ -77,12 +77,21 @@ class WebTests(TestCase):
         self.assertContains(response, "Last successful sync: Never")
 
     def test_live_action_queues_without_redirect_and_returns_notices(self):
+        Job.objects.filter(pk=self.job.pk).update(status="success")
         with patch("switches.services.publish_job"):
             response = self.client.post(self.url("switch-action"), {"action": "sync"}, HTTP_X_LIVE_ACTION="true")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["redirect"], self.url("switch-detail"))
         self.assertIn("Operation queued", response.json()["messages"][0]["text"])
         self.assertEqual(Job.objects.filter(action="sync").count(), 1)
+
+    def test_live_busy_action_returns_notice_without_queueing_or_reloading(self):
+        before = Job.objects.count()
+        response = self.client.post(self.url("switch-action"), {"action": "sync"}, HTTP_X_LIVE_ACTION="true")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["redirect"], self.url("switch-detail"))
+        self.assertIn("busy", response.json()["messages"][0]["text"])
+        self.assertEqual(Job.objects.count(), before)
 
     def test_live_action_errors_are_explicit_and_do_not_queue(self):
         before = Job.objects.count()
@@ -100,6 +109,7 @@ class WebTests(TestCase):
         self.assertEqual(ConfigChange.objects.count(), 1)
 
     def test_live_change_action_preserves_submitter_and_rejects_running_change(self):
+        Job.objects.filter(pk=self.job.pk).update(status="success")
         self.client.force_login(self.operator)
         with patch("switches.services.publish_job"):
             response = self.client.post(

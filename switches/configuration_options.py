@@ -81,9 +81,19 @@ def interface_options(node, leaf, simple):
 
 def add_fields(fields, section, state, row):
     if section in {"ports", "lags"}:
+        if any(vlan.get("implicit_default") for vlan in state["vlans"]):
+            fields["confirm_default_vlan"] = forms.BooleanField(
+                required=False,
+                label="Make the shared default VLAN explicitly VLAN ID 1 for trunk membership.",
+                help_text="Required when selecting the implicit default VLAN on a trunk. "
+                          "This changes the shared VLAN definition and can affect other ports. "
+                          "The VLAN definition and interface settings are staged together.",
+            )
         fields["mtu"] = forms.IntegerField(label="MTU", min_value=256, max_value=9216, required=False)
         fields["native_vlan"] = forms.ChoiceField(
             label="Native VLAN", required=False,
+            help_text="Selecting native VLAN 1 does not assign an ID to an implicit default VLAN. "
+                      "If default is also a trunk member, confirm the shared VLAN ID change.",
             choices=[("", "Not configured")] + [
                 (str(number), f"{vlan['name']} (ID {number})") for vlan in state["vlans"]
                 for number in sorted(vlan_numbers(vlan))],
@@ -175,6 +185,13 @@ def clean_options(form, cleaned):
         native = cleaned.get("native_vlan", "")
         if native and cleaned.get("mode") != "trunk":
             form.add_error("native_vlan", "A native VLAN requires trunk mode.")
+        if (cleaned.get("operation") != "delete" and cleaned.get("mode") == "trunk"
+                and "default" in cleaned.get("vlans", [])
+                and any(vlan.get("implicit_default") for vlan in form.state["vlans"])):
+            if any(not vlan.get("implicit_default") and 1 in vlan_numbers(vlan) for vlan in form.state["vlans"]):
+                form.add_error("vlans", "The implicit default VLAN cannot be used on this trunk: VLAN ID 1 is already assigned to another VLAN.")
+            elif not cleaned.get("confirm_default_vlan"):
+                form.add_error("confirm_default_vlan", "Confirm making the shared default VLAN explicitly VLAN ID 1. Junos rejects its implicit tag value 0 on a trunk.")
         if form.section == "lags" and cleaned.get("minimum_links") and cleaned["minimum_links"] > len(cleaned.get("members", [])):
             form.add_error("minimum_links", "Minimum links cannot exceed the selected member-port count.")
     elif form.section == "vlans" and cleaned.get("operation") != "delete":
@@ -227,6 +244,10 @@ def option_commands(form, commands):
             commands.append(f"set {path} {formatter(after)}")
 
     if section in {"ports", "lags"}:
+        if (values.get("mode") == "trunk" and "default" in values.get("vlans", [])
+                and values.get("confirm_default_vlan")
+                and any(vlan.get("implicit_default") for vlan in form.state["vlans"])):
+            commands.insert(0, "set vlans default vlan-id 1")
         base = f"interfaces {validation.interface(values['name'])}"
         change("mtu", f"{base} mtu", numeric=True)
         change("native_vlan", f"{base} unit 0 family ethernet-switching native-vlan-id")

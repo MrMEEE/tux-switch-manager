@@ -144,7 +144,7 @@ def details(switch, change, revision, state):
 
 def prefill(form, change, data):
     form.initial.update(data["values"])
-    for name in ("acknowledge", "confirm_attachment", "confirm_membership", "confirm_unrestricted"):
+    for name in ("acknowledge", "confirm_attachment", "confirm_membership", "confirm_unrestricted", "confirm_default_vlan"):
         if name in form.fields:
             form.initial[name] = False
     # Retain staged selections not yet present in the synchronized row.

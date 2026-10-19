@@ -106,15 +106,19 @@ def execute_job(job_id):
     driver = None
     try:
         if job.action not in ACTION_ROLES or not switch.active:
-            raise ValueError("Operation is no longer available.")
+            raise DriverError("Operation is no longer available. No connection to the switch was attempted.")
         if job.created_by is None:
             if job.action != "sync":
-                raise ValueError("Operation has no authorized user.")
+                raise DriverError("Operation has no authorized user. No connection to the switch was attempted.")
         elif not can_access(job.created_by, switch, action_role(job.action, job.payload)):
-            raise ValueError("Permission was revoked before operation execution.")
+            raise DriverError("Permission was revoked before operation execution. No connection to the switch was attempted.")
         token = acquire_switch(switch.pk)
         if token is None:
-            raise ValueError("Switch is busy. Wait for the running job and retry.")
+            raise DriverError(
+                "This switch is busy with another operation (possibly automatic synchronization). "
+                "No connection to the switch was attempted and no configuration was applied by this job. "
+                "Wait for the running job to finish, then submit again."
+            )
         job_progress(job.pk, "Connecting to the switch.")
         driver = get_driver(switch)
         driver.progress_callback = lambda message: job_progress(job.pk, message)
@@ -185,7 +189,7 @@ def execute_job(job_id):
             "and driver support. Synchronize before retrying: a remote commit may already have succeeded."
         )
         Switch.objects.filter(pk=switch.pk).update(last_error="An operation failed; check job history.")
-        if job.action == "sync":
+        if job.action == "sync" and token is not None:
             Switch.objects.filter(pk=switch.pk).update(status="offline")
         if job.action in ("preview", "apply"):
             ConfigChange.objects.filter(

@@ -323,7 +323,8 @@ class EditorForm(forms.Form):
         fields = self.fields
         if section in {"system", "ports"}:
             fields.pop("operation")
-        vlans = [(item["name"], f"{item['name']} (ID {item['vlan_id']})") for item in state["vlans"]]
+        vlans = [(item["name"], f"{item['name']} (implicit; no explicit ID)" if item.get("implicit_default")
+                  else f"{item['name']} (ID {item['vlan_id']})") for item in state["vlans"]]
         if section in {"ports", "lags"}:
             if row:
                 fields["name"] = forms.CharField(widget=forms.HiddenInput)
@@ -417,7 +418,7 @@ class EditorForm(forms.Form):
         if section == "vlans" and row and row.get("implicit_default"):
             fields.pop("operation", None)
             fields.pop("new_name", None)
-            fields["vlan_id"].help_text = "Blank preserves Junos' implicit default VLAN ID (1). No explicit VLAN ID is written unless you enter one."
+            fields["vlan_id"].help_text = "Blank preserves Junos' implicit default VLAN with no explicit ID. Trunk membership requires an explicit VLAN ID."
 
     def clean(self):
         cleaned = super().clean()

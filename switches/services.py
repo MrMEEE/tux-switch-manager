@@ -89,6 +89,14 @@ def queue_job(switch, action, payload, user):
             raise ValueError("You do not have permission for this operation.")
         if not switch.active:
             raise ValueError("This switch is inactive.")
+        if switch.jobs.filter(status__in=["queued", "running"]).exists() or (
+            switch.operation_token is not None
+            and (switch.locked_until is None or switch.locked_until >= timezone.now())
+        ):
+            raise ValueError(
+                "This switch is busy with another operation (possibly automatic synchronization). "
+                "Wait for it to finish, then submit again. No new job was queued and no configuration was applied."
+            )
         from .drivers.registry import driver_class
         from .drivers.base import DriverError
         try:

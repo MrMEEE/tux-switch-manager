@@ -47,11 +47,20 @@ committed baseline under the NETCONF configuration lock.
 ## Implicit default VLAN
 
 The Junos VLAN editor supports the implicit `default` VLAN even when no
-`vlan-id` is present. It displays ID 1 as implicit and prefills the routed
+`vlan-id` is present. It displays the absence of an explicit ID and prefills the routed
 interface and addresses. Leaving ID blank preserves the implicit configuration;
 metadata/address edits do not add an explicit VLAN ID. Rename/deletion of this
 implicit VLAN remain unavailable, and management-address/membership changes
 still require staging and an explicit commit.
+
+On non-ELS Junos, the implicit default VLAN has tag value 0 and cannot be a
+trunk member. Ports and LAG editors require explicit acknowledgement before
+staging `set vlans default vlan-id 1` together with trunk membership in default.
+This modifies the shared VLAN definition, potentially affecting other ports.
+The operation is blocked if another VLAN already uses ID 1. Preview the combined
+change before committing. Reopening the staged editor requires acknowledgement
+again; changing back to access mode or removing default from membership removes
+the automatic VLAN-definition command.
 
 ## Transaction diagnostics and uncertain outcomes
 

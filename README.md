@@ -354,7 +354,13 @@ people; superusers can confer privileged access through Users.
 WebSocket access is checked again against the database/session on every event,
 so revoked device access, account disabling and logout take effect.
 
-All device operations take a per-switch database lease. Junos changes also take
+All device operations take a per-switch database lease. New requests are rejected
+with an explicit busy notice while another job is queued/running or holds that
+lease, including automatic synchronization. Wait for it to finish before
+submitting again. A worker-side lock collision reports that no connection or
+configuration write was attempted; it does not mark a switch offline or retry
+the operation automatically.
+Junos changes also take
 an exclusive candidate lock, refuse pre-existing candidate changes, compare the
 current configuration with the staged baseline, and run commit-check. Preview
 and failed loads discard their own candidate changes. Configuration conflicts

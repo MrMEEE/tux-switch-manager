@@ -105,6 +105,52 @@ class BackendTests(TestCase):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 command_lines(command)
 
+    def test_busy_switch_rejects_new_jobs_without_changing_pending_configuration(self):
+        active = Job.objects.create(switch=self.switch, action="sync", status="running")
+        change = stage_change(self.switch, "set system host-name new", self.user)
+        for action in ("sync", "apply"):
+            with self.subTest(action=action), self.assertRaisesMessage(ValueError, "busy"):
+                if action == "apply":
+                    queue_change(change, "apply", self.user)
+                else:
+                    queue_job(self.switch, action, {}, self.user)
+            change.refresh_from_db()
+            self.assertEqual(change.status, "pending")
+            self.assertEqual(self.switch.jobs.count(), 1)
+        active.status = "success"
+        active.save()
+        self.assertIsNotNone(acquire_switch(self.switch.pk))
+        with self.assertRaisesMessage(ValueError, "busy"):
+            queue_job(self.switch, "sync", {}, self.user)
+
+    def test_worker_lock_collision_explains_no_device_contact_and_preserves_owner_lock(self):
+        import uuid
+        owner = uuid.uuid4()
+        Switch.objects.filter(pk=self.switch.pk).update(
+            operation_token=owner, locked_until=timezone.now() + timedelta(minutes=5),
+        )
+        change = stage_change(self.switch, "set system host-name new", self.user)
+        for action in ("apply", "sync"):
+            with self.subTest(action=action):
+                change.status = "applying"
+                change.save()
+                job = Job.objects.create(switch=self.switch, action=action, created_by=self.user,
+                                         payload={"change_id": change.pk} if action == "apply" else {})
+                with patch("switches.tasks.get_driver") as factory:
+                    execute_job(job.pk)
+                factory.assert_not_called()
+                job.refresh_from_db()
+                self.assertEqual(job.status, "failed")
+                self.assertIn("busy", job.output)
+                self.assertIn("No connection", job.output)
+                self.assertNotIn("remote commit may", job.output)
+                change.refresh_from_db()
+                if action == "apply":
+                    self.assertEqual(change.status, "pending")
+                self.switch.refresh_from_db()
+                self.assertEqual(self.switch.operation_token, owner)
+                self.assertNotEqual(self.switch.status, "offline")
+
     def test_queued_job_checks_roles(self):
         with self.assertRaises(ValueError):
             queue_job(self.switch, "reboot", {}, self.user)

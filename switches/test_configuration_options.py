@@ -84,6 +84,81 @@ class AdditionalConfigurationTests(TestCase):
             "set interfaces ae0 aggregated-ether-options minimum-links 1",
         ])
 
+    def test_implicit_default_trunk_requires_confirmation_and_stages_explicit_id(self):
+        self.state = rows_from_xml(CONFIG_XML.replace("<name>users</name><vlan-id>10</vlan-id>",
+                                                    "<name>default</name>"))
+        for section, key in (("ports", "ge-0/0/1"), ("lags", "ae0")):
+            row = next(row for row in self.state[section] if row["key"] == key)
+            data = {**row, "revision": self.revision.pk, "operation": "save",
+                    "mode": "trunk", "vlans": ["default"], "native_vlan": "1", "addresses": []}
+            form = EditorForm(section, self.state, row, data, self.revision.pk)
+            self.assertFalse(form.is_valid())
+            self.assertIn("confirm_default_vlan", form.errors)
+            form = EditorForm(section, self.state, row, {**data, "addresses": [],
+                              "confirm_default_vlan": True}, self.revision.pk)
+            self.assertTrue(form.is_valid(), form.errors)
+            self.assertIn("set vlans default vlan-id 1", build_commands(form))
+            form = EditorForm(section, self.state, row, {**data, "addresses": [], "mode": "access",
+                              "native_vlan": "", "confirm_default_vlan": True}, self.revision.pk)
+            self.assertTrue(form.is_valid(), form.errors)
+            self.assertNotIn("set vlans default vlan-id 1", build_commands(form))
+
+    def test_explicit_default_vlan_does_not_need_confirmation_and_id_conflicts_are_blocked(self):
+        self.state = rows_from_xml(CONFIG_XML.replace("<name>users</name><vlan-id>10</vlan-id>",
+                                                    "<name>default</name><vlan-id>1</vlan-id>"))
+        form = self.valid_form("ports", "ge-0/0/0", {"mode": "trunk", "vlans": ["default"], "native_vlan": "1"})
+        self.assertNotIn("confirm_default_vlan", form.fields)
+        self.assertNotIn("set vlans default vlan-id 1", build_commands(form))
+        self.state = rows_from_xml(CONFIG_XML.replace("<name>users</name><vlan-id>10</vlan-id>",
+                                                    "<name>default</name>").replace("<vlan-id>20</vlan-id>", "<vlan-id>1</vlan-id>"))
+        row = self.state["ports"][0]
+        form = EditorForm("ports", self.state, row, {**row, "revision": self.revision.pk,
+                          "mode": "trunk", "vlans": ["default"], "confirm_default_vlan": True}, self.revision.pk)
+        self.assertFalse(form.is_valid())
+        self.assertIn("already assigned", str(form.errors))
+
+    def test_default_vlan_commit_error_is_reported_without_echoing_device_values(self):
+        import xml.etree.ElementTree as ET
+        from .drivers.juniper import _rpc_error_detail
+        error = ET.fromstring("<rpc-error><error-message>Trunk/Tagged-access interface ge-0/0/47.0 "
+                              "should not have a vlan default with tag value 0</error-message></rpc-error>")
+        detail = _rpc_error_detail(error)
+        self.assertIn("cannot be a trunk member", detail)
+        self.assertNotIn("ge-0/0/47", detail)
+
+    def test_reopening_combined_default_vlan_change_requires_confirmation_again(self):
+        from .configuration import stage_editor
+        from .staged_editing import details, prefill
+        from .staged_configuration import project
+        xml = CONFIG_XML.replace("<name>users</name><vlan-id>10</vlan-id>", "<name>default</name>")
+        self.switch.snapshot["config_xml"] = xml
+        self.switch.save()
+        self.state = rows_from_xml(xml)
+        form = self.valid_form("ports", "ge-0/0/0", {
+            "mode": "trunk", "vlans": ["default"], "native_vlan": "1", "confirm_default_vlan": True,
+        })
+        change = stage_editor(self.switch, form, self.user)
+        _, planned = project(self.switch.driver, xml, change.commands.splitlines())
+        default = next(vlan for vlan in planned["vlans"] if vlan["name"] == "default")
+        self.assertEqual(default["vlan_id"], "1")
+        self.assertFalse(default["implicit_default"])
+        data = details(self.switch, change, self.revision, self.state)
+        reopened = EditorForm("ports", self.state, form.row, revision=self.revision.pk)
+        prefill(reopened, change, data)
+        self.assertFalse(reopened.initial["confirm_default_vlan"])
+        updated = EditorForm("ports", self.state, form.row, {
+            **form.data, "staged_token": reopened.initial["staged_token"], "confirm_default_vlan": True,
+            "description": "Revised trunk",
+        }, self.revision.pk)
+        prefill(updated, change, data)
+        self.assertTrue(updated.is_valid(), updated.errors)
+        saved = stage_editor(self.switch, updated, self.user)
+        self.assertEqual(saved.pk, change.pk)
+        self.assertEqual(self.switch.changes.count(), 1)
+        self.assertIn("set vlans default vlan-id 1", saved.commands)
+        self.assertIn('description "Revised trunk"', saved.commands)
+        self.assertFalse(Job.objects.exists())
+
     def test_aggregation_cannot_remove_existing_lags(self):
         form = self.valid_form("aggregation", "device-count", {"enabled": False})
         with self.assertRaisesRegex(DriverError, "configured LAGs"):

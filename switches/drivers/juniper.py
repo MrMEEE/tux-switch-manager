@@ -74,6 +74,9 @@ def _rpc_error_detail(error):
         details.append("Insufficient configuration permissions.")
     elif "configuration check-out failed" in message:
         details.append("Configuration validation failed.")
+    elif re.fullmatch(r"trunk/tagged-access interface [a-z0-9./:-]+ should not have a vlan default with tag value 0", message.strip()):
+        details.append("The implicit default VLAN has tag value 0 and cannot be a trunk member. "
+                       "Explicitly configure a valid VLAN ID before using it on a trunk.")
     elif message:
         details.append("Device message withheld because it may contain configuration or credentials.")
     line = _text(error, "line-number").strip()
