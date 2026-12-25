@@ -4,6 +4,6 @@ export DISABLE_COLLECTSTATIC=1
 /usr/libexec/s2i/assemble
 cd /opt/app-root/src
 pip install -r deploy/openshift/requirements.txt
-DJANGO_SECRET_KEY=build-only CONFIG_ENCRYPTION_KEY=build-only \
+DJANGO_SECRET_KEY=build-only CONFIG_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= \
     python manage.py collectstatic --noinput
 chmod -R g=u /opt/app-root/src

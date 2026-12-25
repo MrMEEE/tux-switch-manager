@@ -33,11 +33,11 @@ def main(path):
             target_tables = {row[0] for row in target.fetchall()}
             if source_tables != target_tables:
                 raise RuntimeError("SQLite and PostgreSQL table sets differ; import stopped.")
-            for table in ("auth_user", "switches_switch", "switches_configrevision", "switches_job"):
+            tables = sorted(source_tables - {"django_migrations"})
+            for table in set(tables) - {"django_content_type", "auth_permission"}:
                 target.execute(sql.SQL("SELECT EXISTS(SELECT 1 FROM {})").format(sql.Identifier(table)))
                 if target.fetchone()[0]:
                     raise RuntimeError("The destination is not empty; import stopped.")
-            tables = sorted(source_tables - {"django_migrations"})
             target.execute(sql.SQL("TRUNCATE {} RESTART IDENTITY CASCADE").format(
                 sql.SQL(", ").join(map(sql.Identifier, tables))
             ))
