@@ -3,8 +3,9 @@
 The template deploys one web, worker and scheduler process, PostgreSQL 16 and
 Valkey. All three runtime images are built with S2I on UBI 10. PostgreSQL and
 Valkey have UBI 10 Docker-strategy bootstrap builders because their server
-packages are not provided by the Python S2I image. The S2I builds run after
-the corresponding builder image is available. The app S2I build installs the
+packages are not provided by the Python S2I image. The Valkey builder compiles a
+SHA-256-pinned upstream release because UBI's public repositories do not include
+the Valkey package. The S2I builds run after the corresponding builder image is available. The app S2I build installs the
 project requirements and the OpenShift-only PostgreSQL driver.
 
 The app and Valkey use persistent authenticated connections; Valkey has an
