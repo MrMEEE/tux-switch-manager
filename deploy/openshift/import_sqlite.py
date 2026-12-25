@@ -22,6 +22,14 @@ def main(path):
             )
         }
         source_migrations = set(source.execute("SELECT app, name FROM django_migrations"))
+        for table, states in (
+            ("switches_job", ("queued", "running")),
+            ("switches_configchange", ("previewing", "applying")),
+            ("switches_externalchange", ("reversing",)),
+        ):
+            placeholders = ", ".join("?" for _ in states)
+            if source.execute(f'SELECT EXISTS(SELECT 1 FROM "{table}" WHERE status IN ({placeholders}))', states).fetchone()[0]:
+                raise RuntimeError(f"Unfinished operations in {table}; reconcile them before importing.")
         with transaction.atomic(), connection.cursor() as target:
             target.execute("SELECT app, name FROM django_migrations")
             if source_migrations != set(target.fetchall()):
