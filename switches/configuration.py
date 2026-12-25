@@ -323,6 +323,8 @@ class EditorForm(forms.Form):
         fields = self.fields
         if section in {"system", "ports"}:
             fields.pop("operation")
+        elif section == "lags":
+            fields["operation"].widget = forms.HiddenInput()
         vlans = [(item["name"], f"{item['name']} (implicit; no explicit ID)" if item.get("implicit_default")
                   else f"{item['name']} (ID {item['vlan_id']})") for item in state["vlans"]]
         if section in {"ports", "lags"}:

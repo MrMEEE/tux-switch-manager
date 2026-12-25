@@ -127,6 +127,75 @@ class ConfigurationEditorTests(TestCase):
         self.assertNotContains(response, "<script> & Uplink")
         self.assertContains(response, 'value="ge-0/0/0"')
 
+    def test_existing_lag_has_explicit_staged_removal_action(self):
+        from django.test import RequestFactory
+        from .live import snapshot
+
+        response = self.client.get(self.editor_url("lags", "ae0"))
+        self.assertContains(response, 'name="operation" value="delete"')
+        self.assertContains(response, 'data-confirm-button=')
+        self.assertContains(response, "Stage LAG removal")
+        self.assertNotContains(self.client.get(self.editor_url("lags")), "Stage LAG removal")
+        self.assertContains(self.client.get(reverse("switch-detail", args=[self.switch.pk])), "Remove LAG")
+        request = RequestFactory().get("/")
+        request.user = self.user
+        self.assertIn("Remove LAG", snapshot(request, "switch", self.switch.pk)["html"])
+
+        data = {"revision": self.revision.pk, "operation": "delete", "name": "ae0",
+                "admin_state": "up", "mode": "trunk", "vlans": ["users", "voice"],
+                "members": ["ge-0/0/2"], "lacp": "active"}
+        self.assertContains(self.client.post(self.editor_url("lags", "ae0"), data), "Confirm deletion")
+        self.assertFalse(ConfigChange.objects.exists())
+        response = self.client.post(self.editor_url("lags", "ae0"), {**data, "confirm_delete": "on"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(ConfigChange.objects.get().commands.splitlines(), [
+            "delete interfaces ge-0/0/2 ether-options 802.3ad", "delete interfaces ae0",
+        ])
+        self.assertFalse(Job.objects.exists())
+
+    def test_removal_replaces_pending_lag_edit_and_rejects_stale_editor(self):
+        url = self.editor_url("lags", "ae0")
+        data = {"revision": self.revision.pk, "operation": "save", "name": "ae0",
+                "description": "Planned", "admin_state": "up", "mode": "trunk",
+                "vlans": ["users", "voice"], "members": ["ge-0/0/2"], "lacp": "active"}
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        change = ConfigChange.objects.get()
+        token = self.client.get(url).context["form"].initial["staged_token"]
+        delete = {**data, "operation": "delete", "confirm_delete": "on", "staged_token": token}
+        self.assertEqual(self.client.post(url, delete).status_code, 302)
+        change.refresh_from_db()
+        self.assertEqual(change.commands.splitlines(), [
+            "delete interfaces ge-0/0/2 ether-options 802.3ad", "delete interfaces ae0",
+        ])
+        self.assertEqual(ConfigChange.objects.count(), 1)
+        self.assertContains(self.client.post(url, delete), "edited in another session")
+        self.assertFalse(Job.objects.exists())
+
+    def test_new_lag_cannot_be_submitted_as_deletion(self):
+        response = self.client.post(self.editor_url("lags"), {
+            "revision": self.revision.pk, "name": "ae2", "operation": "delete",
+            "admin_state": "up", "confirm_delete": "on",
+        })
+        self.assertContains(response, "Select a valid choice")
+        self.assertFalse(ConfigChange.objects.exists())
+
+    def test_lag_submitter_overrides_hidden_operation(self):
+        from django.http import QueryDict
+        url = self.editor_url("lags", "ae0")
+        for submitter in ("save", "delete"):
+            with self.subTest(submitter=submitter):
+                data = QueryDict(mutable=True)
+                data.update({"revision": str(self.revision.pk), "name": "ae0",
+                             "admin_state": "up", "mode": "trunk", "lacp": "active",
+                             "description": "Revised", "confirm_delete": "on"})
+                data.setlist("operation", ["save", submitter])
+                data.setlist("vlans", ["users", "voice"])
+                data.setlist("members", ["ge-0/0/2"])
+                self.assertEqual(self.client.post(url, data).status_code, 302)
+                commands = ConfigChange.objects.get().commands
+                self.assertEqual("delete interfaces ae0" in commands.splitlines(), submitter == "delete")
+                ConfigChange.objects.all().delete()
+
     def test_configuration_tabs_are_outside_the_panel_and_target_single_sections(self):
         response = self.client.get(reverse("switch-detail", args=[self.switch.pk]))
         html = response.content.decode()

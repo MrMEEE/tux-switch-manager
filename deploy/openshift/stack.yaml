@@ -1,0 +1,398 @@
+apiVersion: template.openshift.io/v1
+kind: Template
+metadata:
+  name: tux-switch-manager
+  annotations:
+    description: UBI 10 S2I application, PostgreSQL and Valkey with persistent storage.
+parameters:
+  - name: SOURCE_REPOSITORY_URL
+    value: https://github.com/MrMEEE/tux-switch-manager.git
+    required: true
+  - name: SOURCE_REPOSITORY_REF
+    value: main
+    required: true
+  - name: HOST
+    description: HTTPS route hostname
+    required: true
+  - name: STORAGE_CLASS
+    value: nfs-backup
+    required: true
+  - name: DATABASE_VOLUME_SIZE
+    value: 10Gi
+    required: true
+  - name: REDIS_VOLUME_SIZE
+    value: 1Gi
+    required: true
+  - name: DB_PASSWORD
+    generate: expression
+    from: "[a-zA-Z0-9]{40}"
+  - name: DB_ADMIN_PASSWORD
+    generate: expression
+    from: "[a-zA-Z0-9]{40}"
+  - name: REDIS_PASSWORD
+    generate: expression
+    from: "[a-zA-Z0-9]{40}"
+objects:
+  - apiVersion: v1
+    kind: Secret
+    metadata: {name: switch-manager-database}
+    type: Opaque
+    stringData:
+      DB_HOST: database
+      DB_PORT: "5432"
+      DB_NAME: switchmanager
+      DB_USER: switchmanager
+      DB_PASSWORD: ${DB_PASSWORD}
+  - apiVersion: v1
+    kind: Secret
+    metadata: {name: switch-manager-database-admin}
+    type: Opaque
+    stringData:
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD}
+  - apiVersion: v1
+    kind: Secret
+    metadata: {name: switch-manager-redis}
+    type: Opaque
+    stringData:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata: {name: switch-manager-database}
+    spec:
+      storageClassName: ${STORAGE_CLASS}
+      accessModes: [ReadWriteOnce]
+      resources: {requests: {storage: "${DATABASE_VOLUME_SIZE}"}}
+  - apiVersion: v1
+    kind: PersistentVolumeClaim
+    metadata: {name: switch-manager-redis}
+    spec:
+      storageClassName: ${STORAGE_CLASS}
+      accessModes: [ReadWriteOnce]
+      resources: {requests: {storage: "${REDIS_VOLUME_SIZE}"}}
+  - apiVersion: image.openshift.io/v1
+    kind: ImageStream
+    metadata: {name: switch-manager-app}
+  - apiVersion: image.openshift.io/v1
+    kind: ImageStream
+    metadata: {name: switch-manager-database-builder}
+  - apiVersion: image.openshift.io/v1
+    kind: ImageStream
+    metadata: {name: switch-manager-database}
+  - apiVersion: image.openshift.io/v1
+    kind: ImageStream
+    metadata: {name: switch-manager-redis-builder}
+  - apiVersion: image.openshift.io/v1
+    kind: ImageStream
+    metadata: {name: switch-manager-redis}
+  - apiVersion: build.openshift.io/v1
+    kind: BuildConfig
+    metadata: {name: switch-manager-app}
+    spec:
+      runPolicy: Serial
+      successfulBuildsHistoryLimit: 2
+      failedBuildsHistoryLimit: 2
+      source:
+        type: Git
+        git: {uri: "${SOURCE_REPOSITORY_URL}", ref: "${SOURCE_REPOSITORY_REF}"}
+      strategy:
+        type: Source
+        sourceStrategy:
+          from: {kind: DockerImage, name: "registry.access.redhat.com/ubi10/python-312-minimal:latest"}
+      output: {to: {kind: ImageStreamTag, name: "switch-manager-app:latest"}}
+      resources:
+        requests: {cpu: 100m, memory: 512Mi}
+        limits: {cpu: "2", memory: 2Gi}
+  - apiVersion: build.openshift.io/v1
+    kind: BuildConfig
+    metadata: {name: switch-manager-database-builder}
+    spec:
+      runPolicy: Serial
+      source:
+        type: Git
+        git: {uri: "${SOURCE_REPOSITORY_URL}", ref: "${SOURCE_REPOSITORY_REF}"}
+        contextDir: deploy/openshift/database
+      strategy: {type: Docker, dockerStrategy: {dockerfilePath: Dockerfile}}
+      output: {to: {kind: ImageStreamTag, name: "switch-manager-database-builder:latest"}}
+      resources:
+        requests: {cpu: 100m, memory: 512Mi}
+        limits: {cpu: "2", memory: 2Gi}
+  - apiVersion: build.openshift.io/v1
+    kind: BuildConfig
+    metadata: {name: switch-manager-database}
+    spec:
+      runPolicy: Serial
+      source:
+        type: Git
+        git: {uri: "${SOURCE_REPOSITORY_URL}", ref: "${SOURCE_REPOSITORY_REF}"}
+        contextDir: deploy/openshift/database
+      strategy:
+        type: Source
+        sourceStrategy:
+          from: {kind: ImageStreamTag, name: "switch-manager-database-builder:latest"}
+      output: {to: {kind: ImageStreamTag, name: "switch-manager-database:latest"}}
+      triggers: [{type: ImageChange}]
+  - apiVersion: build.openshift.io/v1
+    kind: BuildConfig
+    metadata: {name: switch-manager-redis-builder}
+    spec:
+      runPolicy: Serial
+      source:
+        type: Git
+        git: {uri: "${SOURCE_REPOSITORY_URL}", ref: "${SOURCE_REPOSITORY_REF}"}
+        contextDir: deploy/openshift/redis
+      strategy: {type: Docker, dockerStrategy: {dockerfilePath: Dockerfile}}
+      output: {to: {kind: ImageStreamTag, name: "switch-manager-redis-builder:latest"}}
+      resources:
+        requests: {cpu: 100m, memory: 512Mi}
+        limits: {cpu: "2", memory: 2Gi}
+  - apiVersion: build.openshift.io/v1
+    kind: BuildConfig
+    metadata: {name: switch-manager-redis}
+    spec:
+      runPolicy: Serial
+      source:
+        type: Git
+        git: {uri: "${SOURCE_REPOSITORY_URL}", ref: "${SOURCE_REPOSITORY_REF}"}
+        contextDir: deploy/openshift/redis
+      strategy:
+        type: Source
+        sourceStrategy:
+          from: {kind: ImageStreamTag, name: "switch-manager-redis-builder:latest"}
+      output: {to: {kind: ImageStreamTag, name: "switch-manager-redis:latest"}}
+      triggers: [{type: ImageChange}]
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: database
+      annotations:
+        image.openshift.io/triggers: >-
+          [{"from":{"kind":"ImageStreamTag","name":"switch-manager-database:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"database\")].image"}]
+    spec:
+      replicas: 1
+      strategy: {type: Recreate}
+      selector: {matchLabels: {app: switch-manager, component: database}}
+      template:
+        metadata:
+          labels: {app: switch-manager, component: database}
+          annotations: {alpha.image.policy.openshift.io/resolve-names: "*"}
+        spec:
+          automountServiceAccountToken: false
+          terminationGracePeriodSeconds: 60
+          containers:
+            - name: database
+              image: switch-manager-database:latest
+              envFrom:
+                - secretRef: {name: switch-manager-database}
+                - secretRef: {name: switch-manager-database-admin}
+              ports: [{name: database, containerPort: 5432}]
+              volumeMounts: [{name: data, mountPath: /var/lib/switch-manager}]
+              securityContext: &security
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+                runAsNonRoot: true
+                seccompProfile: {type: RuntimeDefault}
+              startupProbe:
+                tcpSocket: {port: database}
+                periodSeconds: 5
+                failureThreshold: 120
+              readinessProbe:
+                exec:
+                  command: ["/bin/bash", "-ec", "PGPASSWORD=\"$DB_PASSWORD\" psql -h 127.0.0.1 -U \"$DB_USER\" -d \"$DB_NAME\" -c 'SELECT 1' >/dev/null"]
+                periodSeconds: 10
+                timeoutSeconds: 5
+              livenessProbe: {tcpSocket: {port: database}, periodSeconds: 10}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "2", memory: 1Gi}
+          volumes:
+            - name: data
+              persistentVolumeClaim: {claimName: switch-manager-database}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: redis
+      annotations:
+        image.openshift.io/triggers: >-
+          [{"from":{"kind":"ImageStreamTag","name":"switch-manager-redis:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"redis\")].image"}]
+    spec:
+      replicas: 1
+      strategy: {type: Recreate}
+      selector: {matchLabels: {app: switch-manager, component: redis}}
+      template:
+        metadata:
+          labels: {app: switch-manager, component: redis}
+          annotations: {alpha.image.policy.openshift.io/resolve-names: "*"}
+        spec:
+          automountServiceAccountToken: false
+          terminationGracePeriodSeconds: 60
+          containers:
+            - name: redis
+              image: switch-manager-redis:latest
+              envFrom: [{secretRef: {name: switch-manager-redis}}]
+              ports: [{name: redis, containerPort: 6379}]
+              volumeMounts: [{name: data, mountPath: /var/lib/switch-manager-redis}]
+              securityContext: *security
+              startupProbe:
+                tcpSocket: {port: redis}
+                periodSeconds: 5
+                failureThreshold: 120
+              readinessProbe:
+                exec:
+                  command: ["/bin/bash", "-ec", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" valkey-cli ping | grep -qx PONG"]
+                periodSeconds: 10
+              livenessProbe: {tcpSocket: {port: redis}, periodSeconds: 10}
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: "1", memory: 512Mi}
+          volumes:
+            - name: data
+              persistentVolumeClaim: {claimName: switch-manager-redis}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: web
+      annotations:
+        image.openshift.io/triggers: >-
+          [{"from":{"kind":"ImageStreamTag","name":"switch-manager-app:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"app\")].image"}]
+    spec:
+      replicas: 1
+      strategy: {type: Recreate}
+      selector: {matchLabels: {app: switch-manager, component: web}}
+      template:
+        metadata:
+          labels: {app: switch-manager, component: web}
+          annotations: {alpha.image.policy.openshift.io/resolve-names: "*"}
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - name: app
+              image: switch-manager-app:latest
+              env: &app-env
+                - {name: COMPONENT, value: web}
+                - {name: DJANGO_SETTINGS_MODULE, value: tux_switch.openshift_settings}
+                - {name: DJANGO_ALLOWED_HOSTS, value: "${HOST}"}
+                - {name: DJANGO_CSRF_TRUSTED_ORIGINS, value: "https://${HOST}"}
+                - {name: DJANGO_TRUST_PROXY_HTTPS, value: "1"}
+                - {name: SWITCH_KNOWN_HOSTS, value: /var/run/switch-hosts/known_hosts}
+              envFrom: &app-secrets
+                - secretRef: {name: switch-manager-runtime}
+                - secretRef: {name: switch-manager-database}
+                - secretRef: {name: switch-manager-redis}
+              ports: [{name: http, containerPort: 8080}]
+              volumeMounts: &hosts-mount
+                - {name: trusted-hosts, mountPath: /var/run/switch-hosts, readOnly: true}
+              securityContext: *security
+              startupProbe:
+                tcpSocket: {port: http}
+                periodSeconds: 5
+                failureThreshold: 120
+              readinessProbe: {tcpSocket: {port: http}, periodSeconds: 10}
+              livenessProbe: {tcpSocket: {port: http}, periodSeconds: 10}
+              resources: &app-resources
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "2", memory: 1Gi}
+          volumes: &hosts-volume
+            - name: trusted-hosts
+              secret: {secretName: switch-manager-trusted-hosts}
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: worker
+      annotations:
+        image.openshift.io/triggers: >-
+          [{"from":{"kind":"ImageStreamTag","name":"switch-manager-app:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"app\")].image"}]
+    spec:
+      replicas: 0
+      strategy: {type: Recreate}
+      selector: {matchLabels: {app: switch-manager, component: worker}}
+      template:
+        metadata:
+          labels: {app: switch-manager, component: worker}
+          annotations: {alpha.image.policy.openshift.io/resolve-names: "*"}
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - name: app
+              image: switch-manager-app:latest
+              env:
+                - {name: COMPONENT, value: worker}
+                - {name: DJANGO_SETTINGS_MODULE, value: tux_switch.openshift_settings}
+                - {name: DJANGO_ALLOWED_HOSTS, value: "${HOST}"}
+                - {name: SWITCH_KNOWN_HOSTS, value: /var/run/switch-hosts/known_hosts}
+              envFrom: *app-secrets
+              volumeMounts: *hosts-mount
+              securityContext: *security
+              resources: *app-resources
+          volumes: *hosts-volume
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: beat
+      annotations:
+        image.openshift.io/triggers: >-
+          [{"from":{"kind":"ImageStreamTag","name":"switch-manager-app:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"app\")].image"}]
+    spec:
+      replicas: 0
+      strategy: {type: Recreate}
+      selector: {matchLabels: {app: switch-manager, component: beat}}
+      template:
+        metadata:
+          labels: {app: switch-manager, component: beat}
+          annotations: {alpha.image.policy.openshift.io/resolve-names: "*"}
+        spec:
+          automountServiceAccountToken: false
+          containers:
+            - name: app
+              image: switch-manager-app:latest
+              env:
+                - {name: COMPONENT, value: beat}
+                - {name: DJANGO_SETTINGS_MODULE, value: tux_switch.openshift_settings}
+                - {name: DJANGO_ALLOWED_HOSTS, value: "${HOST}"}
+                - {name: SWITCH_KNOWN_HOSTS, value: /var/run/switch-hosts/known_hosts}
+              envFrom: *app-secrets
+              volumeMounts: *hosts-mount
+              securityContext: *security
+              resources: *app-resources
+          volumes: *hosts-volume
+  - apiVersion: v1
+    kind: Service
+    metadata: {name: database}
+    spec:
+      selector: {app: switch-manager, component: database}
+      ports: [{name: database, port: 5432, targetPort: database}]
+  - apiVersion: v1
+    kind: Service
+    metadata: {name: redis}
+    spec:
+      selector: {app: switch-manager, component: redis}
+      ports: [{name: redis, port: 6379, targetPort: redis}]
+  - apiVersion: v1
+    kind: Service
+    metadata: {name: web}
+    spec:
+      selector: {app: switch-manager, component: web}
+      ports: [{name: http, port: 8080, targetPort: http}]
+  - apiVersion: route.openshift.io/v1
+    kind: Route
+    metadata:
+      name: tux-switch-manager
+      annotations:
+        haproxy.router.openshift.io/timeout: 1h
+        haproxy.router.openshift.io/timeout-tunnel: 1h
+    spec:
+      host: ${HOST}
+      to: {kind: Service, name: web}
+      port: {targetPort: http}
+      tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata: {name: internal-data}
+    spec:
+      podSelector:
+        matchLabels: {app: switch-manager}
+        matchExpressions:
+          - {key: component, operator: In, values: [database, redis]}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - podSelector: {matchLabels: {app: switch-manager}}

@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+if [[ ! "${REDIS_PASSWORD:-}" =~ ^[a-zA-Z0-9_]+$ ]]; then
+    echo "REDIS_PASSWORD must contain only ASCII letters, numbers and underscores" >&2
+    exit 1
+fi
+printf 'bind 0.0.0.0\nprotected-mode yes\nrequirepass %s\ndir /var/lib/switch-manager-redis\nappendonly yes\nappendfsync everysec\n' "$REDIS_PASSWORD" | exec valkey-server -

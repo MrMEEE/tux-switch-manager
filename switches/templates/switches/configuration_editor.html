@@ -16,8 +16,12 @@
   <form method="post" data-configuration-editor>
     {% csrf_token %}
     {% include 'switches/form_fields.html' %}
-    {% if deletable %}<label class="checkbox-field"><input type="checkbox" name="confirm_delete">Confirm deletion if the Delete operation is selected.</label>{% endif %}
-    <div class="form-actions"><button>{% if editing_change %}Update staged change{% else %}Save to staged changes{% endif %}</button><a class="button quiet" href="{% url 'switch-detail' switch.pk %}#configure-{{ section }}">Cancel</a></div>
+    {% if deletable %}<label class="checkbox-field" id="remove-lag"><input type="checkbox" name="confirm_delete">{% if section == 'lags' and switch.driver == 'juniper_ex' %}I understand removing this LAG detaches its member ports and removes its configuration.{% else %}Confirm deletion if the Delete operation is selected.{% endif %}</label>{% endif %}
+    <div class="form-actions">
+      {% if section == 'lags' and switch.driver == 'juniper_ex' %}<button name="operation" value="save">{% if editing_change %}Update staged change{% else %}Save to staged changes{% endif %}</button>{% else %}<button>{% if editing_change %}Update staged change{% else %}Save to staged changes{% endif %}</button>{% endif %}
+      {% if deletable and section == 'lags' and switch.driver == 'juniper_ex' %}<button class="danger" name="operation" value="delete" data-confirm-button="Stage removal of {{ item.key }}? Its member ports will be detached and its configuration removed when committed. Unsaved edits and any existing staged edits to this LAG will be replaced by the removal. Nothing is applied to the switch until you review and commit.">Stage LAG removal</button>{% endif %}
+      <a class="button quiet" href="{% url 'switch-detail' switch.pk %}#configure-{{ section }}">Cancel</a>
+    </div>
   </form>
 </section>
 {% endblock %}

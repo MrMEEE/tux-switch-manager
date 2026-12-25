@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/app-root/src
+umask 077
+case "${COMPONENT:?COMPONENT must be web, worker or beat}" in
+    web)
+        python manage.py migrate --noinput
+        exec daphne -b 0.0.0.0 -p 8080 tux_switch.asgi:application
+        ;;
+    worker) exec celery -A tux_switch worker --loglevel=info --concurrency=4 ;;
+    beat) exec celery -A tux_switch beat --loglevel=info --schedule=/tmp/celerybeat-schedule ;;
+    *) echo "Unsupported component: $COMPONENT" >&2; exit 1 ;;
+esac

@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+cp -R --no-preserve=ownership,timestamps /tmp/src/. /opt/app-root/src/
+find /opt/app-root/src -mindepth 1 -exec chmod g=u {} +

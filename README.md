@@ -6,6 +6,8 @@ no switch image, faceplate mapping or image-detection integration. Implemented
 profiles cover Juniper EX3300, NETGEAR GS108Tv2 and GS110EMX, and experimental
 HP V1910 / Comware 5 support; validation status is listed below.
 
+For OKD/OpenShift deployment, see the [OpenShift guide](deploy/openshift/README.md).
+
 ## Screenshots
 
 Captured from the running application. Network identifiers, interface descriptions

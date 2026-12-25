@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+if [[ ! "${DB_USER:-}" =~ ^[a-zA-Z0-9_]+$ || ! "${DB_NAME:-}" =~ ^[a-zA-Z0-9_]+$ ||
+      ! "${DB_PASSWORD:-}" =~ ^[a-zA-Z0-9_]+$ || ! "${DB_ADMIN_PASSWORD:-}" =~ ^[a-zA-Z0-9_]+$ ]]; then
+    echo "Database values must contain only ASCII letters, numbers and underscores" >&2
+    exit 1
+fi
+if [[ "$DB_USER" == root || "$DB_USER" == postgres || ${#DB_USER} -gt 32 || ${#DB_NAME} -gt 63 ]]; then
+    echo "Invalid database user or database name" >&2
+    exit 1
+fi
+nss_dir="$(mktemp -d /tmp/switch-manager-nss.XXXXXX)"
+cat /etc/passwd > "$nss_dir/passwd"
+cat /etc/group > "$nss_dir/group"
+if ! getent passwd "$(id -u)" >/dev/null; then
+    printf 'switch-manager:x:%s:%s:Switch Manager:/var/lib/switch-manager:/bin/bash\n' "$(id -u)" "$(id -g)" >> "$nss_dir/passwd"
+fi
+export NSS_WRAPPER_PASSWD="$nss_dir/passwd" NSS_WRAPPER_GROUP="$nss_dir/group"
+export LD_PRELOAD=/usr/lib64/libnss_wrapper.so
+export PGDATA=/var/lib/switch-manager/data
+mkdir -p "$PGDATA"
+chmod 700 "$PGDATA"
+if [[ ! -f "$PGDATA/.initialized" ]]; then
+    if [[ -f "$PGDATA/PG_VERSION" ]]; then
+        echo "Incomplete database initialization; inspect or restore the volume." >&2
+        exit 1
+    fi
+    password_file="$(mktemp /tmp/postgres-password.XXXXXX)"
+    printf '%s\n' "$DB_ADMIN_PASSWORD" > "$password_file"
+    initdb --username=postgres --pwfile="$password_file" --auth-local=trust \
+        --auth-host=scram-sha-256 --encoding=UTF8 --locale=C.utf8
+    rm -f "$password_file"
+    printf '\nhost all all all scram-sha-256\n' >> "$PGDATA/pg_hba.conf"
+    pg_ctl -D "$PGDATA" -o "-c listen_addresses='' -c unix_socket_directories=/tmp -c logging_collector=off" -w start
+    trap 'pg_ctl -D "$PGDATA" -m fast -w stop' EXIT
+    psql -h /tmp -U postgres -d postgres --set=ON_ERROR_STOP=1 \
+        --set=db_user="$DB_USER" --set=db_password="$DB_PASSWORD" --set=db_name="$DB_NAME" <<'SQL'
+CREATE ROLE :"db_user" LOGIN PASSWORD :'db_password';
+CREATE DATABASE :"db_name" OWNER :"db_user";
+SQL
+    pg_ctl -D "$PGDATA" -m fast -w stop
+    trap - EXIT
+    touch "$PGDATA/.initialized"
+fi
+exec postgres -D "$PGDATA" -c listen_addresses='*' -c unix_socket_directories=/tmp \
+    -c logging_collector=off -c log_destination=stderr

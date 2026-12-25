@@ -44,6 +44,25 @@ order under one candidate lock. Discard-all affects pending changes only.
 Stale editor baselines are rejected, and remote apply still checks the exact
 committed baseline under the NETCONF configuration lock.
 
+To remove an existing LAG, use **Remove LAG** in Link aggregation, acknowledge
+the impact and select **Stage LAG removal**. Review and preview the staged
+change before committing. Removal detaches its member ports and deletes the
+aggregate configuration; it does not restore previous port settings. A pending
+edit to the same LAG is replaced by the removal. To remove an uncommitted new
+LAG, discard its staged change instead.
+
+### MTU
+
+For switched VLAN traffic, set MTU on the participating ports or aggregate
+interfaces in their respective editors, rather than on the VLAN definition.
+Plan a consistent end-to-end MTU, including trunks, peers and endpoints;
+Junos Ethernet media MTU and IP payload MTU use different accounting.
+Changes can interrupt traffic. If the switch routes between VLANs using a
+routed VLAN interface, also check the platform and Junos release's routed-MTU
+requirements; this editor does not configure routed VLAN interface MTU.
+See Juniper's [jumbo frame guidance](https://supportportal.juniper.net/s/article/How-to-configure-jumbo-frames-on-the-EX-QFX-series-Ethernet-switches)
+and [inter-VLAN routing considerations](https://supportportal.juniper.net/s/article/EX-MTU-consideration-for-inter-VLAN-routing-with-jumbo-frames-on-EX-series-switches).
+
 ## Implicit default VLAN
 
 The Junos VLAN editor supports the implicit `default` VLAN even when no
