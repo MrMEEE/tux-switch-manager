@@ -80,7 +80,7 @@ keys, and configured polling/discovery settings to the OpenShift Secrets.
 
 On the local host, use SQLite's backup API to create a private backup file.
 Transfer it to a private temporary path in the web pod via `oc exec -i`, then
-run `python deploy/openshift/import_sqlite.py /tmp/backup.sqlite3` there. The
+run `python -m deploy.openshift.import_sqlite /tmp/backup.sqlite3` there. The
 import requires an empty destination with identical migrations and table
 schemas; it copies the encrypted values as-is, preserves primary keys, checks
 row counts and adjusts PostgreSQL sequences in one transaction. It refuses to
