@@ -23,6 +23,10 @@ web replica and uses `Recreate` to avoid concurrent migration and scheduler
 instances. Do not scale beat above one. The template creates worker and beat
 with zero replicas so an existing instance can be migrated safely.
 
+Automatic synchronization jobs that remain queued for 15 minutes are marked
+failed so the scheduler can try again. User-initiated jobs are not retried
+automatically. If jobs remain queued, check the worker and Valkey health.
+
 ## Install
 
 Publish the repository and select the intended commit or branch. Never upload

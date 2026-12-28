@@ -214,6 +214,16 @@ def execute_job(job_id):
 
 @shared_task
 def poll_switches():
+    stale_syncs = Job.objects.filter(
+        action="sync", created_by__isnull=True, status="queued",
+        created_at__lt=timezone.now() - timedelta(seconds=900),
+    )
+    for job_id, switch_id in stale_syncs.values_list("pk", "switch_id"):
+        if stale_syncs.filter(pk=job_id).update(
+            status="failed", completed_at=timezone.now(),
+            output="Automatic synchronization expired in the queue before execution. Check the worker and broker.",
+        ):
+            notify_switch(switch_id)
     for expired in Job.objects.filter(
         status="running", started_at__lt=timezone.now() - timedelta(seconds=900),
     ):

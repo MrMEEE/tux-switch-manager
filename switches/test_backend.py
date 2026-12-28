@@ -357,6 +357,32 @@ class BackendTests(TestCase):
         publish.assert_not_called()
 
     @patch("switches.tasks.notify_switch")
+    def test_beat_recovers_stale_automatic_sync_without_executing_old_job(self, notify):
+        job = Job.objects.create(switch=self.switch, action="sync")
+        Job.objects.filter(pk=job.pk).update(created_at=timezone.now() - timedelta(seconds=901))
+        with patch("switches.tasks.publish_job") as publish:
+            with self.captureOnCommitCallbacks(execute=True):
+                poll_switches()
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        self.assertIn("queue", job.output.lower())
+        replacement = Job.objects.get(switch=self.switch, status="queued")
+        publish.assert_called_once_with(replacement.pk)
+        with patch("switches.tasks.get_driver") as driver:
+            execute_job(job.pk)
+        driver.assert_not_called()
+
+    @patch("switches.tasks.notify_switch")
+    def test_beat_does_not_expire_user_initiated_queued_jobs(self, notify):
+        job = Job.objects.create(switch=self.switch, action="sync", created_by=self.user)
+        Job.objects.filter(pk=job.pk).update(created_at=timezone.now() - timedelta(seconds=901))
+        with patch("switches.tasks.publish_job") as publish:
+            poll_switches()
+        job.refresh_from_db()
+        self.assertEqual(job.status, "queued")
+        publish.assert_not_called()
+
+    @patch("switches.tasks.notify_switch")
     def test_beat_recovers_timed_out_worker_changes(self, notify):
         change = stage_change(self.switch, "set system host-name new", self.user)
         change.status = "applying"
